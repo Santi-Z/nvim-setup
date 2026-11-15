@@ -1,5 +1,5 @@
 {
-  "suggest.enableFloat": true,
+  "suggest.enableFloat": false,
   "suggest.floatConfig": {
     "border": true,
     "rounded": true,

@@ -424,7 +424,7 @@ set clipboard+=unnamedplus
 
 " Backup files thing?
 set nobackup nowritebackup
-set updatetime=800
+set updatetime=300
 
 " Leave insert mode with jj
 inoremap jj <Esc>
@@ -445,8 +445,7 @@ let g:python3_host_prog='/opt/homebrew/Caskroom/miniconda/base/bin/python'
 inoremap <silent><expr> <TAB>
  \ coc#pum#visible() ? coc#_select_confirm() :
  \ coc#expandableOrJumpable() ? "\<C-r>=coc#rpc#request('doKeymap', ['snippets-expand-jump',''])\<CR>" :
- \ CheckBackspace() ? "\<TAB>" :
- \ coc#refresh()
+ \ "\<Right>"
 
 function! CheckBackspace() abort
   let col = col('.') - 1
@@ -470,7 +469,7 @@ nmap <silent> gi <Plug>(coc-implementation)
 nmap <silent> gr <Plug>(coc-references)
 nmap <silent> gy <Plug>(coc-type-definition)
 
-" Hover docs: K manual, auto after cursor idle in normal mode (delay = updatetime)
+" Hover docs: K manual only
 function! s:OnWord() abort
   return matchstr(getline('.'), '\%' . col('.') . 'c.') =~# '\k'
 endfunction
@@ -481,13 +480,6 @@ function! s:Hover() abort
   endif
 endfunction
 nnoremap <silent> K :call <SID>Hover()<CR>
-
-function! s:AutoHover() abort
-  if mode() ==# 'n' && !coc#float#has_float() && s:OnWord() && CocAction('hasProvider', 'hover')
-    call CocActionAsync('doHover')
-  endif
-endfunction
-autocmd CursorHold * silent! call s:AutoHover()
 
 " Scroll coc float (hover/docs) with <C-f>/<C-b>. While any float is open, never fall
 " through to page scroll (it moves the buffer and the hovered word leaves the screen).
