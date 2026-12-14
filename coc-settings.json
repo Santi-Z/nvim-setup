@@ -23,6 +23,7 @@
   "rust-analyzer.imports.prefix": "self",
   "rust-analyzer.check.command": "clippy",
   "rust-analyzer.cargo.features": "all",
+  "rust-analyzer.files.watcher": "server",
   "clangd.fallbackFlags": ["-std=c++23", "-xc++"],
   "languageserver": {
     "golang": {

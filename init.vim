@@ -34,6 +34,9 @@ Plug 'folke/snacks.nvim'
 " Jupyter Notebook
 Plug 'benlubas/molten-nvim', {'do': ':UpdateRemotePlugins'}
 Plug 'GCBallesteros/jupytext.nvim'
+
+" Habit training
+Plug 'm4xshen/hardtime.nvim'
 call plug#end()
 
 " Theme Setup
@@ -116,11 +119,52 @@ vim.api.nvim_create_autocmd("TermOpen", {
 -- Also cover Claude terminals already open when this file is (re)sourced
 for _, buf in ipairs(vim.api.nvim_list_bufs()) do claude_term_maps(buf) end
 
--- Snacks forces winfixwidth on vertical split terminals, which makes windows.nvim treat them as fixed
+-- Terminal buffers: i/a enter terminal mode at the program's own cursor, not nvim's.
+-- Remember where the program's cursor was when terminal mode was left, then on i/a
+-- send arrow keys to move the program's cursor to nvim's.
+-- Same line only; on another line i/a behave as before.
+vim.api.nvim_create_autocmd("ModeChanged", {
+	group = vim.api.nvim_create_augroup("TermCursorTrack", { clear = true }),
+	pattern = "t:nt",
+	callback = function()
+		local row, col = unpack(vim.api.nvim_win_get_cursor(0))
+		-- Leaving terminal mode puts nvim's cursor one character left of the program's
+		-- (like <Esc> in insert mode), except in column 0. Stored as a character index.
+		local char = vim.fn.charidx(vim.api.nvim_get_current_line(), col)
+		vim.b.term_cursor = { row, col == 0 and 0 or char + 1 }
+	end,
+})
+
+local function insert_at_cursor(after)
+	local saved = vim.b.term_cursor
+	local row, col = unpack(vim.api.nvim_win_get_cursor(0))
+	if not saved or saved[1] ~= row then return "i" end
+	-- Count characters, not bytes: one arrow press moves one character.
+	local to = vim.fn.charidx(vim.api.nvim_get_current_line(), col)
+	if saved[2] < 1 or to < 0 then return "i" end
+	local delta = to + (after and 1 or 0) - saved[2]
+	return "i" .. string.rep(delta > 0 and "<Right>" or "<Left>", math.abs(delta))
+end
+
+local function term_insert_maps(buf)
+	if vim.bo[buf].buftype ~= "terminal" then return end
+	for lhs, after in pairs({ i = false, a = true }) do
+		vim.keymap.set("n", lhs, function() return insert_at_cursor(after) end,
+			{ buffer = buf, expr = true })
+	end
+end
+vim.api.nvim_create_autocmd("TermOpen", {
+	group = vim.api.nvim_create_augroup("TermInsertAtCursor", { clear = true }),
+	callback = function(ev) term_insert_maps(ev.buf) end,
+})
+for _, buf in ipairs(vim.api.nvim_list_bufs()) do term_insert_maps(buf) end
+
+-- Snacks forces winfixwidth on vertical split terminals, which makes windows.nvim treat them as fixed.
+-- claudecode.nvim (5ecec64, 2026-11-10) sets filetype "claudecode" instead of "snacks_terminal" on the Claude buffer.
 vim.api.nvim_create_autocmd({ "BufWinEnter", "WinEnter" }, {
 	callback = function()
 		vim.schedule(function()
-			if vim.bo.filetype == "snacks_terminal" then
+			if vim.bo.filetype == "snacks_terminal" or vim.bo.filetype == "claudecode" then
 				vim.wo.winfixwidth = false
 			end
 		end)
@@ -301,10 +345,22 @@ endfor
 lua << EOF
 vim.opt.showmode = false
 vim.opt.cmdheight = 0
+-- Something (seen after opening a terminal) can grow cmdheight, which shows as a black bar
+-- under the command line. Put it back to 0 whenever the window layout changes.
+vim.api.nvim_create_autocmd({ "WinResized", "WinNew", "WinClosed", "TermOpen", "VimResized", "BufWinEnter" }, {
+	group = vim.api.nvim_create_augroup("KeepCmdheightZero", { clear = true }),
+	callback = function()
+		vim.schedule(function()
+			if vim.o.cmdheight ~= 0 and vim.fn.mode() ~= "c" then vim.o.cmdheight = 0 end
+		end)
+	end,
+})
 EOF
 set autoindent smarttab
 set noexpandtab
 set tabstop=4 shiftwidth=4 softtabstop=4 "Set these to change indent size
+" Stop Rust ftplugin from forcing expandtab (spaces) in Rust buffers
+let g:rust_recommended_style = 0
 set breakindent
 set encoding=utf-8
 set mousescroll=ver:1,hor:6
@@ -313,6 +369,24 @@ set mousescroll=ver:1,hor:6
 set winwidth=30
 set winminwidth=30
 nnoremap <leader>m :WindowsMaximize<CR>
+" Minimize: put the toggleterm window back to the height it opens at (toggleterm's size)
+lua << EOF
+function _G.minimize_terminal()
+	local size = require("toggleterm.config").get("size")
+	if type(size) == "function" then size = size({ direction = "horizontal" }) end
+	-- Forget a windows.nvim maximize, so the next \m maximizes again and leaving the
+	-- window does not restore the old layout over this one
+	require("windows.cache").maximized = nil
+	pcall(vim.api.nvim_clear_autocmds, { group = "windows.maximize" })
+	for _, win in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
+		if vim.bo[vim.api.nvim_win_get_buf(win)].filetype == "toggleterm" then
+			vim.api.nvim_win_set_height(win, size)
+			return
+		end
+	end
+end
+EOF
+nnoremap <silent> <leader>M <Cmd>lua minimize_terminal()<CR>
 nnoremap <leader>e :WindowsEqualize<CR>
 " Split windows (overrides visual-block <C-v> and decrement <C-x> in normal mode)
 nnoremap <C-v> :vsp<CR>
@@ -366,7 +440,7 @@ require("autoclose").setup({
     ["]"] = { escape = false, close = false, pair = "[]" },
     [">"] = { escape = false, close = false, pair = "<>" },
     ['"'] = { escape = true, close = true, pair = '""' },
-    ["'"] = { escape = true, close = true, pair = "''" },
+    ["'"] = { escape = true, close = true, pair = "''", disabled_filetypes = { "rust" } },
     ["`"] = { escape = false, close = false, pair = "``" },
   },
 })
@@ -444,8 +518,15 @@ let g:python3_host_prog='/opt/homebrew/Caskroom/miniconda/base/bin/python'
 " Coc Specific
 inoremap <silent><expr> <TAB>
  \ coc#pum#visible() ? coc#_select_confirm() :
+ \ OnlyWhitespaceBeforeCursor() ? "\<Tab>" :
  \ coc#expandableOrJumpable() ? "\<C-r>=coc#rpc#request('doKeymap', ['snippets-expand-jump',''])\<CR>" :
+ \ &filetype ==# 'rust' && col('.') > strlen(getline('.')) && getline('.') !~# ';$' ? ";" :
  \ "\<Right>"
+
+" True when cursor is at line start or only whitespace precedes it
+function! OnlyWhitespaceBeforeCursor() abort
+  return strpart(getline('.'), 0, col('.') - 1) =~# '^\s*$'
+endfunction
 
 function! CheckBackspace() abort
   let col = col('.') - 1
@@ -524,3 +605,12 @@ autocmd FocusGained,BufEnter,CursorHold,CursorHoldI * if mode() !=# 'c' | checkt
 
 " terminal mode: Ctrl-q returns to normal mode
 tnoremap <C-q> <C-\><C-n>
+
+" hardtime: block repeated hjkl, hint better motions
+lua << EOF
+require("hardtime").setup({
+  max_count = 3,
+  restriction_mode = "block",
+  disabled_filetypes = { "qf", "netrw", "NvimTree", "lazy", "mason", "oil", "toggleterm" },
+})
+EOF
